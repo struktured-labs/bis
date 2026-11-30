@@ -95,6 +95,15 @@ Unlike cheat codes that continuously overwrite memory every 50ms, this patch mod
 
 **Region:** USA (00040000001D1400). Other regions have different Title IDs and may need different patch offsets.
 
+### Europe (EUR, 00040000001D1500): game 1.2 only, not yet tested on EUR
+
+Use the same game-1.2 file, `patches/skip/60fps_v12_skip.ips`. The patched bytes in the EUR 1.2 code are identical to USA 1.2, so the file is unchanged. Put it in the EUR title folder instead of the USA one:
+
+- Luma3DS: `SD:/luma/titles/00040000001D1500/code.ips`
+- Azahar: `load/mods/00040000001D1500/exefs/code.ips`
+
+This needs the EUR 1.2 update installed. EUR game 1.0 has not been checked. This has not been run on an EUR game yet, in an emulator or on hardware. Details are in [docs/EUR_PORT_2026-11-30.md](docs/EUR_PORT_2026-11-30.md).
+
 ---
 
 ## Uninstalling
