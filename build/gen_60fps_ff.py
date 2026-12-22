@@ -51,7 +51,7 @@ VERSIONS = {
     "v10": dict(
         code_bin=os.environ.get("BIS_V10_CODE_BIN") or os.path.expanduser("~/projects/bis/tmp/v10_extract/exefs_dir/code.bin"),
         base_ips="patches/60fps_v10_full_r.ips",
-        base_sha="7628c2a30beee2a324b8feb7399f812a09b3189fd4d1cb13ec05396a6173c5d2",
+        base_sha="d682fecd238ce5815847537565cb4fbfa97a35ae67ddce4f5faf20a6a08dd5ba",
         text_end=0x3890E8,
         cb_vsync=0x13DA58,     # ad::fw::TaskBase::callbackVSync(unsigned)
         fb_call=0x105758,      # BL nngx framebuffer setter, top screen (0x400)
@@ -61,7 +61,7 @@ VERSIONS = {
     "v12": dict(
         code_bin=os.environ.get("BIS_V12_CODE_BIN") or os.path.expanduser("~/projects/bis/tmp/update_v12/exefs_dir/code.bin"),
         base_ips="patches/60fps_v12_full_r.ips",
-        base_sha="47fe2432d95d237cd832c2aff82cd9f447598a002bf448b794297339bf1ac889",
+        base_sha="28c4a45a111a9088a6994a2148c2eb05026c36b63faac420dca47702004b6bdf",
         text_end=0x389218,
         cb_vsync=0x13DA28,
         fb_call=0x1057A0,
@@ -331,7 +331,7 @@ font:
 def build(vname, with_counter, toggle="L", default_on=False):
     v = VERSIONS[vname]
     base = open(os.path.join(ROOT, v["base_ips"]), "rb").read()
-    assert hashlib.sha256(base).hexdigest() == v["base_sha"], f"{v['base_ips']} is not the shipped v1.2.3 file"
+    assert hashlib.sha256(base).hexdigest() == v["base_sha"], f"{v['base_ips']} does not match expected base_sha"
     code = open(v["code_bin"], "rb").read()
     recs = dict(parse_ips(base))
 

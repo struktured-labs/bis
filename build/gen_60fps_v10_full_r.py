@@ -6,23 +6,77 @@ Hold R button = 30fps (for stability in battles/transitions)
 Release R = 60fps
 
 Code cave is in the zero padding at the end of the last .text page
-(vaddr 0x389F00; .rodata starts at 0x38A000). Earlier caves overwrote live
-code: 0x10378C (v1.2.1 and before) is a CloseHandle used at shutdown, and
-0x1047C8 (v1.2.2) is the body of a boot-time sync routine entered at
-0x1047C4 (BL from 0x101A24) that waits for a worker thread to set
-[0x42A818+0x29C]. Azahar's thread scheduling hid that race.
+(vaddr 0x389F00; .rodata starts at 0x38A000).
 
 Button state is read from the game's HID object at 0x42A6C0+4 (same
 address in v1.0 and v1.2). Do not hardcode 0x1000201C.
+
+Only the two genuine TaskBase frame-rate readers are patched (located by
+unique instruction signature):
+  - Main frame loop reader (v1.0: 0x13E918) -> BL toggle_cave
+  - Init-time reader       (v1.0: 0x280A84) -> MOV R0, #0
+
+Earlier builds (through v1.2.4) also patched unrelated +0x3D accesses from a
+blind offset scan:
+  - 0x27C24C/0x27C260/0x27C274 (character rank calculation: Ranks 3, 2, 1
+    forced to 0) and 0x27C288 (NOP of STRB R0, [R4, #0x3D] rank store, which
+    prevented rank-ups on level-up from writing to memory).
+  - 0x182900 (unrelated battle/object struct copy) and 0x24B474 (unrelated
+    3D entity constructor field).
+All of those are left untouched.
 """
 
-import struct
+import hashlib
 import os
+import struct
 
-CODE_BIN = os.environ.get("BIS_V10_CODE_BIN") or os.path.expanduser("~/projects/bis/tmp/v10_extract/exefs_dir/code.bin")
+CODE_BIN = os.environ.get(
+    "BIS_V10_CODE_BIN",
+    os.path.expanduser("~/projects/bis/tmp/v10_extract/exefs_dir/code.bin"),
+)
 OUTPUT = os.path.join(os.path.dirname(__file__), "..", "patches", "60fps_v10_full_r.ips")
 
+BASE = 0x100000
 HID_OBJECT = 0x0042A6C0
+TEXT_END_FOFF = 0x2890E8       # exheader .text size (v1.0)
+TEXT_PAGE_END_FOFF = 0x28A000  # 650 pages; .rodata starts at vaddr 0x38A000
+CAVE_FOFF = 0x289F00
+CAVE_VADDR = BASE + CAVE_FOFF
+
+MAIN_READER_SIG = struct.pack(
+    "<6I",
+    0xE5D4203C,  # LDRB R2, [R4, #0x3C]
+    0xE5D4103D,  # LDRB R1, [R4, #0x3D]  <-- patch target (+4)
+    0xE5C40047,  # STRB R0, [R4, #0x47]
+    0xE5C42044,  # STRB R2, [R4, #0x44]
+    0xE3510002,  # CMP  R1, #2
+    0xE5C41045,  # STRB R1, [R4, #0x45]
+)
+INIT_READER_SIG = struct.pack(
+    "<6I",
+    0xE5D4103C,  # LDRB R1, [R4, #0x3C]
+    0xE5D4003D,  # LDRB R0, [R4, #0x3D]  <-- patch target (+4)
+    0xE5C47046,  # STRB R7, [R4, #0x46]
+    0xE5C41044,  # STRB R1, [R4, #0x44]
+    0xE5C46378,  # STRB R6, [R4, #0x378]
+    0xE5C40045,  # STRB R0, [R4, #0x45]
+)
+
+
+def find_unique(code, sig, name):
+    hits = []
+    pos = code.find(sig)
+    while pos != -1:
+        hits.append(pos)
+        pos = code.find(sig, pos + 1)
+    assert len(hits) == 1, f"Expected unique match for {name}, found {len(hits)}: {[hex(h + BASE) for h in hits]}"
+    return hits[0]
+
+
+def bl(src_vaddr, dst_vaddr):
+    off = (dst_vaddr - (src_vaddr + 8)) // 4
+    assert -(1 << 23) <= off < (1 << 23)
+    return 0xEB000000 | (off & 0x00FFFFFF)
 
 
 def make_ips(records):
@@ -43,16 +97,10 @@ def main():
 
     records = []
 
-    # 1. CODE CAVE at file 0x289F00 (vaddr 0x389F00), 44 bytes, in the
-    # zero padding after the end of .text (last code byte is file 0x2890E7;
-    # the 650th text page ends at 0x28A000). Nothing references it.
-    cave_foff = 0x289F00
-    cave_vaddr = 0x389F00
-    assert code[0x2890E8:0x28A000] == bytes(0x28A000 - 0x2890E8), "text tail padding not zero"
-
-    # R is read from the game's HID object at 0x42A6C0+4 (kernel-chosen
-    # shm VA). Hardcoding 0x1000201C data-aborts on real hardware.
-    # Null-check defaults to 60fps if HID is not yet initialised.
+    # 1. CODE CAVE at file 0x289F00 (vaddr 0x389F00), 44 bytes
+    assert code[TEXT_END_FOFF:TEXT_PAGE_END_FOFF] == bytes(TEXT_PAGE_END_FOFF - TEXT_END_FOFF), (
+        "text tail padding not zero"
+    )
     cave = struct.pack(
         "<11I",
         0xE92D4004,  # PUSH {R2,LR}
@@ -68,52 +116,19 @@ def main():
         HID_OBJECT,
     )
     assert len(cave) == 44
-    records.append((cave_foff, cave))
+    records.append((CAVE_FOFF, cave))
 
-    # 2. Main frame loop: BL to code cave at 0x03E918
-    orig = struct.unpack("<I", code[0x03E918 : 0x03E918 + 4])[0]
-    assert orig == 0xE5D4103D, f"Expected LDRB R1,[R4,#0x3D] at 0x3E918, got {orig:#010x}"
-    bl_offset = (cave_vaddr - (0x13E918 + 8)) // 4
-    bl_instr = 0xEB000000 | (bl_offset & 0x00FFFFFF)
-    records.append((0x03E918, struct.pack("<I", bl_instr)))
-    print(f"  Main reader: BL 0x{cave_vaddr:06X} = 0x{bl_instr:08X}")
+    # 2. Main frame loop reader (signature-located; v1.0: vaddr 0x13E918)
+    main_foff = find_unique(code, MAIN_READER_SIG, "main TaskBase +0x3D reader") + 4
+    main_vaddr = BASE + main_foff
+    records.append((main_foff, struct.pack("<I", bl(main_vaddr, CAVE_VADDR))))
+    print(f"  Main reader: vaddr 0x{main_vaddr:06X} (file 0x{main_foff:06X}) -> BL 0x{CAVE_VADDR:06X}")
 
-    # 3. Init-time reader at 0x180A84: always 60fps during init
-    orig = struct.unpack("<I", code[0x180A84 : 0x180A84 + 4])[0]
-    assert orig == 0xE5D4003D
-    records.append((0x180A84, struct.pack("<I", 0xE3A00000)))
-
-    # 4. FPS setter writers: force MOV R0,#0 (60fps) for all levels
-    writer_patches = [
-        (0x17C24C, 0xE3A00003, 0xE3A00000, "MOV R0,#3 -> #0 (lvl3)"),
-        (0x17C260, 0xE3A00002, 0xE3A00000, "MOV R0,#2 -> #0 (lvl2)"),
-        (0x17C274, 0xE3A00001, 0xE3A00000, "MOV R0,#1 -> #0 (lvl1)"),
-    ]
-    for foff, expected, replacement, desc in writer_patches:
-        orig = struct.unpack("<I", code[foff : foff + 4])[0]
-        assert orig == expected, f"Expected {expected:#010x} at {foff:#x}, got {orig:#010x}"
-        records.append((foff, struct.pack("<I", replacement)))
-        print(f"  Writer: {desc} at 0x{foff:06X}")
-
-    # 5. NOP all STRB [R4,#0x3D] writers to prevent game from overriding toggle
-    strb_nops = [
-        (0x082900, 2, "conditional LDRB+STRB"),  # LDRBNE + STRBNE pair
-        (0x17C288, 1, "FPS setter STRB"),          # FPS setter final write
-    ]
-    for foff, count, desc in strb_nops:
-        nop_data = struct.pack(f"<{count}I", *([0xE1A00000] * count))
-        records.append((foff, nop_data))
-        print(f"  NOP: {desc} at 0x{foff:06X} ({count} instr)")
-
-    # 6. Constructor init of +0x3D: original writes 0xFF (STRB R0). Earlier
-    # builds NOPed it, leaving the byte uninitialised heap memory that four
-    # unpatched readers (0x112A28, 0x112B84, 0x36311C, 0x36BFE4) still see.
-    # Store R5 instead (R5 = 0 since 0x24B454) so it is deterministically 0.
-    orig = struct.unpack("<I", code[0x14B474 : 0x14B478])[0]
-    assert orig == 0xE5C4003D, f"Expected STRB R0,[R4,#0x3D] at 0x14B474, got {orig:#010x}"
-    assert struct.unpack("<I", code[0x14B454 : 0x14B458])[0] == 0xE3A05000, "expected MOV R5,#0"
-    records.append((0x14B474, struct.pack("<I", 0xE5C4503D)))  # STRB R5,[R4,#0x3D]
-    print("  Init: STRB R5 (=0) at 0x14B474")
+    # 3. Init-time reader (signature-located; v1.0: vaddr 0x280A84)
+    init_foff = find_unique(code, INIT_READER_SIG, "init TaskBase +0x3D reader") + 4
+    init_vaddr = BASE + init_foff
+    records.append((init_foff, struct.pack("<I", 0xE3A00000)))  # MOV R0, #0
+    print(f"  Init reader: vaddr 0x{init_vaddr:06X} (file 0x{init_foff:06X}) -> MOV R0, #0")
 
     ips_data = make_ips(records)
     os.makedirs(os.path.dirname(OUTPUT), exist_ok=True)
@@ -122,8 +137,7 @@ def main():
 
     print(f"\nGenerated {OUTPUT}")
     print(f"  Size: {len(ips_data)} bytes, {len(records)} records")
-    print(f"  Code cave: 44 bytes at 0x{cave_foff:06X} (HID object 0x42A6C0+4)")
-    print(f"  Behavior: R released = 60fps, R held = 30fps")
+    print(f"  sha256: {hashlib.sha256(ips_data).hexdigest()}")
 
 
 if __name__ == "__main__":
