@@ -104,7 +104,7 @@ Use the same files as USA. The EUR code matches USA at every patched spot, so th
 - Luma3DS: `SD:/luma/titles/00040000001D1500/code.ips`
 - Azahar: `load/mods/00040000001D1500/exefs/code.ips`
 
-Verified in stock Azahar on the EUR game, both versions: 60fps in the field and in battle, hold L for 30fps, L+SELECT counter toggle, tap or hold START in a cutscene, and R fast-forward. It has not been run on a real 3DS with the EUR game yet. Details are in [docs/EUR_PORT_2026-11-30.md](docs/EUR_PORT_2026-11-30.md).
+Verified in stock Azahar on the EUR game, both versions, with the v1.2.5 files: 60fps in the field and in battle, hold L for 30fps, L+SELECT counter toggle, tap or hold START in a cutscene, R fast-forward, and correct ranks (Mario/Luigi Rainbow Rank, Bowser Final Boss Rank on the late-game save). It has not been run on a real 3DS with the EUR game yet. Details are in [docs/EUR_PORT_2026-11-30.md](docs/EUR_PORT_2026-11-30.md).
 
 ---
 
